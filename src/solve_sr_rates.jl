@@ -17,6 +17,30 @@ import Serialization
 include("heunc.jl")
 include("state_utils.jl")
 
+# NL_WF_CUBIC / NL_SRC_CUBIC = 1: cubic-spline interpolation of bound states / sources in gf_radial (default linear)
+const GF_WF_CUBIC = get(ENV, "NL_WF_CUBIC", "0") == "1"
+const GF_SRC_CUBIC = get(ENV, "NL_SRC_CUBIC", "0") == "1"
+# NL_BH_LMIN = 1: BH channels also sum the allowed multipoles below |l1+l2-l3| (levels with l != m)
+const GF_BH_LMIN = get(ENV, "NL_BH_LMIN", "0") == "1"
+function bh_lmin(l1, l2, l3, m)
+    lo = max(abs(m), l3 - l1 - l2, abs(l1 - l2) - l3, 0)
+    return lo + (l1 + l2 + l3 + lo) % 2
+end
+struct GFCubic{A, B}
+    sr::A
+    si::B
+    part::Symbol
+end
+(c::GFCubic)(q::Number) = c.part == :re ? c.sr(Float64(q)) : c.part == :im ? c.si(Float64(q)) : c.sr(Float64(q)) + im * c.si(Float64(q))
+(c::GFCubic)(q::AbstractArray) = [c(x) for x in q]
+function gf_cubic(xl, y; part=:all)
+    x = Float64.(log10.(xl)); rng = range(x[1], x[end], length=length(x))
+    sr = CubicSplineInterpolation(rng, Float64.(real.(y)), extrapolation_bc=Line())
+    si = CubicSplineInterpolation(rng, Float64.(imag.(y)), extrapolation_bc=Line())
+    return GFCubic(sr, si, part)
+end
+
+
 """
     assoc_legendre_P(l::Int, m::Int, x::Float64) -> Float64
 
@@ -25,26 +49,22 @@ Compute the associated Legendre polynomial P_l^m(x) using recursion.
 function assoc_legendre_P(l::Int, m::Int, x::Float64)::Float64
     abs_m = abs(m)
 
-    # Base cases
     if abs_m > l
         return 0.0
     end
 
     # P_m^m(x) = (-1)^m * (2m-1)!! * (1-x²)^(m/2)
+    p2 = (-1)^abs_m * prod(2*k - 1 for k in 1:abs_m; init=1.0) * (1 - x^2)^(abs_m / 2)
     if l == abs_m
-        return (-1)^abs_m * prod(2*k - 1 for k in 1:abs_m; init=1.0) * (1 - x^2)^(abs_m / 2)
+        return p2
     end
 
-    # P_{m+1}^m(x) = x * (2m+1) * P_m^m(x)
-    if l == abs_m + 1
-        pm_m = assoc_legendre_P(abs_m, abs_m, x)
-        return x * (2*abs_m + 1) * pm_m
+    # P_{m+1}^m(x) = x * (2m+1) * P_m^m(x), then (k-m)*P_k^m = x*(2k-1)*P_{k-1}^m - (k+m-1)*P_{k-2}^m upwards
+    p1 = x * (2*abs_m + 1) * p2
+    for k in abs_m+2:l
+        p2, p1 = p1, (x * (2*k - 1) * p1 - (k + abs_m - 1) * p2) / (k - abs_m)
     end
-
-    # Recurrence: (l-m)*P_l^m(x) = x*(2l-1)*P_{l-1}^m(x) - (l+m-1)*P_{l-2}^m(x)
-    p_lm2 = assoc_legendre_P(l - 2, abs_m, x)
-    p_lm1 = assoc_legendre_P(l - 1, abs_m, x)
-    return (x * (2*l - 1) * p_lm1 - (l + abs_m - 1) * p_lm2) / (l - abs_m)
+    return p1
 end
 
 """
@@ -227,7 +247,7 @@ function s_rate_bnd(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3; kpts=10, rpts=
  
     if !use_analytic || !NON_REL
         rl, r1, erg_1 = solve_radial(mu, M, a, n1, l1, m1; rpts=Npts_Bnd, rmaxT=rmaxT, return_erg=true, Ntot_safe=Ntot_safe)
-        itp = LinearInterpolation(log10.(rl), r1, extrapolation_bc=Line())
+        itp = GF_WF_CUBIC ? gf_cubic(rl, r1) : LinearInterpolation(log10.(rl), r1, extrapolation_bc=Line())
         rf_1 = itp(log10.(rlist))
         # rf_1 = radial_bound_NR(n1, l1, m1, mu, M, rlist)
         # erg_1 = erg_1G .* GNew * M
@@ -244,7 +264,7 @@ function s_rate_bnd(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3; kpts=10, rpts=
     else
         if !use_analytic || !NON_REL
             rl, r2, erg_2 = solve_radial(mu, M, a, n2, l2, m2; rpts=Npts_Bnd, rmaxT=rmaxT, return_erg=true, Ntot_safe=Ntot_safe)
-            itp = LinearInterpolation(log10.(rl), r2, extrapolation_bc=Line())
+            itp = GF_WF_CUBIC ? gf_cubic(rl, r2) : LinearInterpolation(log10.(rl), r2, extrapolation_bc=Line())
             rf_2 = itp(log10.(rlist))
             # rf_2 = radial_bound_NR(n2, l2, m2, mu, M, rlist)
             # erg_2 = erg_2G .* GNew * M
@@ -256,7 +276,7 @@ function s_rate_bnd(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3; kpts=10, rpts=
 
     if !use_analytic || !NON_REL
         rl, r3, erg_3 = solve_radial(mu, M, a, n3, l3, m3; rpts=Npts_Bnd, rmaxT=rmaxT, return_erg=true, Ntot_safe=Ntot_safe)
-        itp = LinearInterpolation(log10.(rl), r3, extrapolation_bc=Line())
+        itp = GF_WF_CUBIC ? gf_cubic(rl, r3) : LinearInterpolation(log10.(rl), r3, extrapolation_bc=Line())
         rf_3 = itp(log10.(rlist))
         # rf_3 = radial_bound_NR(n3, l3, m3, mu, M, rlist)
         # erg_3 = erg_3G .* GNew * M
@@ -501,7 +521,7 @@ function s_rate_inf(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3, lF_min; rpts=4
    
     
     rl, r1 = solve_radial(mu, M, a, n1, l1, m1; rpts=Npts_Bnd, rmaxT=rmaxT, Ntot_safe=Ntot_safe)
-    itp = LinearInterpolation(log10.(rl), r1, extrapolation_bc=Line())
+    itp = GF_WF_CUBIC ? gf_cubic(rl, r1) : LinearInterpolation(log10.(rl), r1, extrapolation_bc=Line())
     rf_1 = itp(log10.(rlist))
     
     if sve_for_test
@@ -513,13 +533,13 @@ function s_rate_inf(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3, lF_min; rpts=4
         rf_2 = rf_1
     else
         rl, r2 = solve_radial(mu, M, a, n2, l2, m2; rpts=Npts_Bnd, rmaxT=rmaxT, Ntot_safe=Ntot_safe)
-        itp = LinearInterpolation(log10.(rl), r2, extrapolation_bc=Line())
+        itp = GF_WF_CUBIC ? gf_cubic(rl, r2) : LinearInterpolation(log10.(rl), r2, extrapolation_bc=Line())
         rf_2 = itp(log10.(rlist))
     end
 
     
     rl, r3 = solve_radial(mu, M, a, n3, l3, m3; rpts=Npts_Bnd, rmaxT=rmaxT, Ntot_safe=Ntot_safe)
-    itp = LinearInterpolation(log10.(rl), r3, extrapolation_bc=Line())
+    itp = GF_WF_CUBIC ? gf_cubic(rl, r3) : LinearInterpolation(log10.(rl), r3, extrapolation_bc=Line())
     rf_3 = itp(log10.(rlist))
     
     
@@ -1814,7 +1834,7 @@ function gf_radial(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3; rpts=1000, Npts
                 rf_1 = radial_bound_NR(n1, l1, m1, mu, M, rlist)
                 erg_1 = erg_1G
             else
-                itp = LinearInterpolation(log10.(rl), r1, extrapolation_bc=Line())
+                itp = GF_WF_CUBIC ? gf_cubic(rl, r1) : LinearInterpolation(log10.(rl), r1, extrapolation_bc=Line())
                 rf_1 = itp(log10.(rlist))
             end
 
@@ -1854,7 +1874,7 @@ function gf_radial(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3; rpts=1000, Npts
                     rf_2 = radial_bound_NR(n2, l2, m2, mu, M, rlist)
                     erg_2 = erg_2G
                 else
-                    itp = LinearInterpolation(log10.(rl), r2, extrapolation_bc=Line())
+                    itp = GF_WF_CUBIC ? gf_cubic(rl, r2) : LinearInterpolation(log10.(rl), r2, extrapolation_bc=Line())
                     rf_2 = itp(log10.(rlist))
                 end
             catch e
@@ -1888,7 +1908,7 @@ function gf_radial(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3; rpts=1000, Npts
                 rf_3 = radial_bound_NR(n3, l3, m3, mu, M, rlist)
                 erg_3 = erg_3G
             else
-                itp = LinearInterpolation(log10.(rl), r3, extrapolation_bc=Line())
+                itp = GF_WF_CUBIC ? gf_cubic(rl, r3) : LinearInterpolation(log10.(rl), r3, extrapolation_bc=Line())
                 rf_3 = itp(log10.(rlist))
             end
         catch e
@@ -1951,6 +1971,7 @@ function gf_radial(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3; rpts=1000, Npts
     else
         l = max(abs(l1 + l2 - l3), abs(m))
         l_list = collect(l:2:max(BHlmax, l))
+        GF_BH_LMIN && (l_list = vcat(collect(bh_lmin(l1, l2, l3, m):2:(l - 1)), l_list))
     end
     if debug
         println("BH multipoles summed: l = ", l_list, "   (BHlmax = ", BHlmax, ", m = ", m, ")")
@@ -1971,6 +1992,9 @@ function gf_radial(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3; rpts=1000, Npts
         
     itpG = LinearInterpolation(log10.(rlist), Float64.(real.(gammaT)), extrapolation_bc=Line())
     itpGI = LinearInterpolation(log10.(rlist), Float64.(imag.(gammaT)), extrapolation_bc=Line())
+    if GF_SRC_CUBIC
+        itpG = gf_cubic(rlist, gammaT; part=:re); itpGI = gf_cubic(rlist, gammaT; part=:im)
+    end
 
     # ---- self-gravity: SG source x 8 alpha^2 in the SI rate formula (lambda = mu^2/M_pl^2) gives Gamma_SG;
     #   Gamma(f_a) = Gamma_SI (M_pl/f_a)^4 + Gamma_x (M_pl/f_a)^2 + Gamma_SG; sg_test_contact: contact kernel
@@ -2392,6 +2416,9 @@ function gf_radial(mu, M, a, n1, l1, m1, n2, l2, m2, n3, l3, m3; rpts=1000, Npts
                               sg_radial_source(sg_tr_13, Z2p, m2, rf2F, Z4p, m, rlistF, Float64(a)))
             iSR = LinearInterpolation(log10.(rlistF), real.(Tsg), extrapolation_bc=Line())
             iSI = LinearInterpolation(log10.(rlistF), imag.(Tsg), extrapolation_bc=Line())
+            if GF_SRC_CUBIC
+                iSR = gf_cubic(rlistF, Tsg; part=:re); iSI = gf_cubic(rlistF, Tsg; part=:im)
+            end
             lrv = log10.(Float64.(itp_rr.(rvals)))
             TmmS = iSR.(lrv) .+ im .* iSI.(lrv)
             if to_inf
