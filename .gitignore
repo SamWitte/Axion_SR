@@ -3,8 +3,9 @@
 *_LvrHc_SG.dat
 !*LvrHc*.zip
 src/rate_sve/Imag*.npz
-# spin table of the scattering rates: unzip src/rate_sve/spin_table_v1_20261123.zip
+# spin tables of the scattering rates: in scattering_rates_sg_bh.tar.xz and scattering_rates_ext.tar.xz
 src/rate_sve/spin_table_v1.txt
+src/rate_sve/spin_table_v1_all.txt
 src/rate_sve/spin_table_v1.report.txt
 src/rate_sve/README_spin_table.txt
 src/rate_sve/Imag_*.dat

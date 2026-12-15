@@ -115,8 +115,17 @@ Unpack into `src/rate_sve/` before evolving (runs read the loose files):
 cd src/rate_sve
 unzip -o Eigs.zip                  # superradiance rates (Imag_zeroC_*, Imag_ergC_*)
 unzip -o gw_kerr_tables.zip        # relativistic GW rates, gw_kerr/ (--gw_model rel)
-tar -xJf scattering_rates.tar.xz   # SI and SG scattering tables (*_LvrHc_.dat, *_LvrHc_SG.dat), spin_table_v1.txt
+for f in scattering_rates_*.tar.xz; do tar -xJf $f; done   # SI and SG scattering tables, spin tables
 ```
+
+Scattering archives (state of 15 December 2026, 556,197 tables):
+- `scattering_rates_si.tar.xz`: self-interaction tables (`*_LvrHc_.dat`).
+- `scattering_rates_sg_bh.tar.xz`: self-gravity tables of horizon channels (`*_BH_LvrHc_SG.dat`), `spin_table_v1.txt`.
+- `scattering_rates_sg_inf_{1,2,3}.tar.xz`: self-gravity tables of channels to infinity (`*_Inf_LvrHc_SG.dat`).
+- `scattering_rates_ext.tar.xz`: 29,733 further channels among the levels of the 215-level system (all channels to
+  infinity and the s-wave horizon channels; SI and SG) and `spin_table_v1_all.txt`, the spin table with rows for
+  the remaining horizon channels as well. Neither is used unless a channel list names the channels or
+  `NL_SPIN_TABLE` points to the table.
 
 Also here: `load_rate_input_*.txt` (channel lists), `gen_custom_input.py`, `gen_lm_input.py`, `regime_split.txt`.
 
@@ -141,7 +150,7 @@ Since November 2026 `gf_radial` has three corrections, all on by default (`false
 - `kg_norm`: the cloud modes have the Klein-Gordon normalisation.
 
 **Spin dependence.** Tables are at spin 0.95; horizon channels are rescaled with r+(a)/r+(0.95) and a per-channel
-factor from `rate_sve/spin_table_v1.txt` (`NL_SPIN_TABLE=0`: off). Horizon channels with m4 != 0 change the spin of
+factor from `rate_sve/spin_table_v1.txt` (`NL_SPIN_TABLE=0`: off, `NL_SPIN_TABLE=<file>`: another table). Horizon channels with m4 != 0 change the spin of
 the hole (`NL_BH_M4_SPIN=0`: off).
 
 **Step limit.** A step spans at most ~1 e-fold of a growing level (`NL_DT_EFOLD`, default 1; 0: off).
@@ -164,7 +173,12 @@ cd ../Nlevels_Runs && julia run_Nlevels.jl ... --Nmax 4 --rate_input load_rate_i
 
 `--rate_input` (`solve_system(...; rate_input=...)`) replaces the default `load_rate_input_Nmax_X.txt`; the evolved modes are still those of `Nmax` (all five states above are `Nmax = 4` modes, 544 and 766 as truncation modes), so the other modes only see superradiance and GW emission. Output files get an `_rin_<list>` tag.
 
-### 6. **Astrophysical Data** (`BH_data/`)
+### 6. **Spin emulator** (`src/spin_emulator/`)
+
+Spin and mass of a black hole after a time t for any mass, boson mass, f_a and initial spin, interpolated from
+28,656 N-level runs: [`src/spin_emulator/README.md`](src/spin_emulator/README.md).
+
+### 7. **Astrophysical Data** (`BH_data/`)
 
 Real black hole observations:
 
@@ -254,7 +268,7 @@ julia install_pkgs.jl
 ### Computed Rates (`rate_sve/`)
 - `Eigs.zip` — superradiance rates
 - `gw_kerr_tables.zip` — relativistic GW rates
-- `scattering_rates.tar.xz` — SI and SG scattering rates
+- `scattering_rates_*.tar.xz` — SI and SG scattering rates, spin tables
 - `load_rate_input_Nmax_*.txt` — per-Nmax load lists
 
 ### Constraints (`stored_limits/`)
