@@ -70,6 +70,7 @@ src/rate_sve/*.zip
 src/rate_sve/*.sha256
 src/rate_sve/sg*_channels.txt
 src/rate_sve/sgx_*.txt
+!src/rate_sve/sgx_cross_channels.txt
 src/rate_sve/*.ipynb
 src/rate_sve/*_OLD.txt
 src/ongoing_tests/

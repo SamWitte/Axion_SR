@@ -1,5 +1,5 @@
 # Spin dependence of the scattering rates beyond r+(a)/r+(0.95): per-channel factors R_SI, R_SG(alpha, a) from
-# rate_sve/spin_table_v1.txt. Rows: S1 S2 S3 S4 alpha flag lnRsi_1..N lnRsg_1..N (spins in the header line).
+# rate_sve/spin_table_v1_all.txt. Rows: S1 S2 S3 S4 alpha flag lnRsi_1..N lnRsg_1..N (spins in the header line).
 
 if !@isdefined(SPIN_TABLE_CACHE)
     const SPIN_TABLE_CACHE = Dict{String, Any}()
@@ -7,7 +7,7 @@ end
 
 # Table path: NL_SPIN_TABLE (0 = off), else the default file (missing: warn, run without).
 @isdefined(table_read) || include(joinpath(@__DIR__, "Core", "table_io.jl"))
-const SPIN_TABLE_DEFAULT = joinpath(@__DIR__, "rate_sve", "spin_table_v1.txt")
+const SPIN_TABLE_DEFAULT = joinpath(@__DIR__, "rate_sve", "spin_table_v1_all.txt")
 if !@isdefined(SPIN_TABLE_WARNED)
     const SPIN_TABLE_WARNED = Ref(false)
 end
@@ -20,7 +20,7 @@ function spin_table_path()
         k < 3 && sleep(1.0)
     end
     if !SPIN_TABLE_WARNED[]
-        println("SPIN TABLE NOT FOUND: ", SPIN_TABLE_DEFAULT, " is missing (unzip rate_sve/spin_table_v1_20261123.zip into ",
+        println("SPIN TABLE NOT FOUND: ", SPIN_TABLE_DEFAULT, " is missing (extract rate_sve/scattering_rates_ext.tar.xz into ",
                 "rate_sve); the scattering rates into the hole scale with r+ only. NL_SPIN_TABLE=0 silences this.")
         SPIN_TABLE_WARNED[] = true
     end

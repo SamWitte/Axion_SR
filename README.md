@@ -118,16 +118,16 @@ unzip -o gw_kerr_tables.zip        # relativistic GW rates, gw_kerr/ (--gw_model
 for f in scattering_rates_*.tar.xz; do tar -xJf $f; done   # SI and SG scattering tables, spin tables
 ```
 
-Scattering archives (state of 15 December 2026, 556,197 tables):
+Scattering archives (state of 16 December 2026, 615,663 tables):
 - `scattering_rates_si.tar.xz`: self-interaction tables (`*_LvrHc_.dat`).
 - `scattering_rates_sg_bh.tar.xz`: self-gravity tables of horizon channels (`*_BH_LvrHc_SG.dat`), `spin_table_v1.txt`.
 - `scattering_rates_sg_inf_{1,2,3}.tar.xz`: self-gravity tables of channels to infinity (`*_Inf_LvrHc_SG.dat`).
 - `scattering_rates_ext.tar.xz`: 29,733 further channels among the levels of the 215-level system (all channels to
-  infinity and the s-wave horizon channels; SI and SG) and `spin_table_v1_all.txt`, the spin table with rows for
-  the remaining horizon channels as well. Neither is used unless a channel list names the channels or
-  `NL_SPIN_TABLE` points to the table.
+  infinity and the s-wave horizon channels; SI and SG) and `spin_table_v1_all.txt`, the default spin table (the rows
+  of `spin_table_v1.txt` and rows for the remaining horizon channels).
 
-Also here: `load_rate_input_*.txt` (channel lists), `gen_custom_input.py`, `gen_lm_input.py`, `regime_split.txt`.
+Also here: `load_rate_input_*.txt` (channel lists), `sgx_cross_channels.txt` (channel list of the 215-level system, 272,513 channels,
+for `--rate_input`; it includes the channels of `scattering_rates_ext.tar.xz`), `gen_custom_input.py`, `gen_lm_input.py`, `regime_split.txt`.
 
 Destinations in LvrHc names: `BH` (horizon) or `Inf` (infinity).
 
@@ -150,7 +150,7 @@ Since November 2026 `gf_radial` has three corrections, all on by default (`false
 - `kg_norm`: the cloud modes have the Klein-Gordon normalisation.
 
 **Spin dependence.** Tables are at spin 0.95; horizon channels are rescaled with r+(a)/r+(0.95) and a per-channel
-factor from `rate_sve/spin_table_v1.txt` (`NL_SPIN_TABLE=0`: off, `NL_SPIN_TABLE=<file>`: another table). Horizon channels with m4 != 0 change the spin of
+factor from `rate_sve/spin_table_v1_all.txt` (`NL_SPIN_TABLE=0`: off, `NL_SPIN_TABLE=<file>`: another table). Horizon channels with m4 != 0 change the spin of
 the hole (`NL_BH_M4_SPIN=0`: off).
 
 **Step limit.** A step spans at most ~1 e-fold of a growing level (`NL_DT_EFOLD`, default 1; 0: off).
