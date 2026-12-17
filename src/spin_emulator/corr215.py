@@ -1,6 +1,7 @@
 """Second (m = 2) spin drop at f_a <= FMAX: the Nmax 8 runs with a sharp drop are 1.2-1.5 dex early against the 215-level runs
 (11-4-4, missing in the Nmax 8 basis, clamps 322). Such a run is time-warped onto the 215-level drop: time of the 50 % level from a fit
-to the 215-level runs (corr215_cal.npz, scaling t ~ f_a^-2), profile TAU. python3 corr215.py -> fit residuals."""
+to the 215-level runs (corr215_cal.npz, scaling t ~ f_a^-2), profile TAU. python3 corr215.py -> fit residuals.
+Third (m = 3) drop at f_a >= F3MIN, alpha 0.33 - 0.44: Nmax 8 runs up to 1.6 dex early, moved onto the 215-level time (fix3, corr215_cal3.npz)."""
 import os
 import numpy as np
 
@@ -63,6 +64,29 @@ def fix(U, s, m, a0, fa, al, reach=np.inf):
     xn = np.r_[U[0], up, un, un[-1] + big]; xo = np.r_[U[0], up, uo, uo[-1] + big]
     g = np.interp(U, xn, xo)                      # old time shown at each new time
     return np.interp(g, U, s), np.interp(g, U, m), (float(np.interp(reach, xo, xn)) if np.isfinite(reach) else reach), True
+
+
+F3MIN, A3LO, A3HI, X3MIN, D3 = 3e16, 0.33, 0.44, 0.05, 0.25   # third (m = 3) drop: f_a and alpha range, least a0 - a_c(m = 2), least shift in dex
+
+
+def _feat3(al, a0): x = np.log(np.asarray(al, float) / 0.35); y = np.asarray(a0, float) - 0.9 + 0 * x; return np.stack([np.ones_like(x), x, x * x, y, y * y], -1)
+
+
+_C3 = None
+def t3(al, a0):
+    """log10 time [yr, 10 Msun] of the m = 3 drop with 215 levels: 433 grows once the 322 cloud has decayed by GW emission (fit to corr215_cal3.npz)."""
+    global _C3
+    if _C3 is None: R = np.load(D + "/corr215_cal3.npz")["R"]; _C3 = np.linalg.lstsq(_feat3(R[:, 2], R[:, 0]), R[:, 3], rcond=None)[0]
+    return float(_feat3(al, a0) @ _C3)
+
+
+def fix3(U, s, m, a0, fa, al, reach=np.inf):
+    """An m = 3 drop that the Nmax 8 basis has early (alpha 0.33 - 0.44, f_a >= 3e16) moved onto the 215-level time; also whether changed."""
+    if fa < F3MIN or not A3LO <= al <= A3HI or a0 - ac(al, 2) < X3MIN: return s, m, False
+    lev = 0.5 * (ac(al, 2) + ac(al, 3)); k = np.flatnonzero((s < lev) & (U <= reach))
+    if len(k) == 0 or k[0] == 0 or U[k[0]] / L10 > t3(al, a0) - D3: return s, m, False
+    from strip import move_drop
+    s2, m2 = move_drop(U, s, m, U[k[0]] / L10, t3(al, a0)); return s2, m2, True
 
 
 if __name__ == "__main__":

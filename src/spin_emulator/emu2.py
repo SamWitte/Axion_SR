@@ -7,6 +7,7 @@
     a, m, p, kind = e.spin(..., branch="late", info=True)       # branch: auto, best, late, early, blend; p = late weight, kind 1 switch / 2 erratic
     SpinEmulator(corr215=False): without the 215-level correction of the second drop at f_a < 1e16 (corr215.py)
     SpinEmulator(pin=False): without the cloud-size rule just above a threshold (unpin)
+    SpinEmulator(strip=False): without the strip runs along the thresholds (strip.py, emu_strip.npz)
     e.near_threshold(alpha, a0): initial spin just above a threshold, where the timing of the next drop is least certain
 
 alpha = G M0 mu at the start. The runs are for 10 Msun; other masses use t -> t (10 Msun / M).
@@ -17,6 +18,7 @@ from scipy.optimize import brentq
 from emu_core import morph_seg, a0_blend, alpha_retime, alpha_blend, restart, _first, _gam, _tmid, _plat, _compose, _acm, AMAX
 from branch import label_column, shift_drop
 import corr215 as c215
+import strip as stp
 
 D = os.path.dirname(os.path.abspath(__file__))
 ALPHA_PER_EV_MSUN = 7.4832e9      # alpha = mu[eV] M[Msun] * this
@@ -37,8 +39,9 @@ def _leave(U, s, reach, q, tol=0.012):
 
 
 class SpinEmulator:
-    def __init__(self, base=None, ref=None, use_ref=True, a0mode=1, amode=2, corr215=True, pin=True):
+    def __init__(self, base=None, ref=None, use_ref=True, a0mode=1, amode=2, corr215=True, pin=True, strip=True):
         self.a0mode = a0mode; self.amode = amode; self.corr215 = corr215; self.nfix = 0; self.pin = pin; self.stp = {}
+        self.stab = stp.StripTable(strip if isinstance(strip, str) else None) if strip and os.path.isfile(strip if isinstance(strip, str) else D + "/emu_strip.npz") else None
         g = np.load(base or D + "/emu_grid.npz")
         self.U, self.A0, self.FA, self.AL, self.M0 = g["U"], g["A0"], g["FA"], g["AL"], float(g["M0"])
         self.S, self.M, self.flag, self.uend = g["S"], g["M"], g["flag"], g["uend"]
@@ -48,6 +51,10 @@ class SpinEmulator:
                 if self.FA[q[1]] > c215.FMAX or not 0.1 < self.AL[q[2]] < 0.32: continue
                 s, m, re, ch = c215.fix(self.U, self.S[q].astype(float), self.M[q].astype(float), self.A0[q[0]], self.FA[q[1]], self.AL[q[2]], float(self.uend[q]) if self.flag[q] == 2 else np.inf)
                 if ch: self.S[q], self.M[q] = s, m; self.nfix += 1; self.uend[q] = re if self.flag[q] == 2 else self.uend[q]
+            for q in zip(*np.nonzero(self.flag >= 0)):         # early m = 3 drops moved onto the 215-level time
+                if self.FA[q[1]] < c215.F3MIN or not c215.A3LO <= self.AL[q[2]] <= c215.A3HI: continue
+                s, m, ch = c215.fix3(self.U, self.S[q].astype(float), self.M[q].astype(float), self.A0[q[0]], self.FA[q[1]], self.AL[q[2]], float(self.uend[q]) if self.flag[q] == 2 else np.inf)
+                if ch: self.S[q], self.M[q] = s, m; self.nfix += 1
         self.col = {}; self.rS, self.rM, self.rmeta = [], [], []; self.lab = {}; self.zon = {}; self.pix = {}
         for i in range(len(self.A0)):
             for j in range(len(self.FA)):
@@ -62,6 +69,7 @@ class SpinEmulator:
                 j, al, s, m, fl, ue = int(r["jf"][n]), float(r["al"][n]), r["S"][n], r["M"][n], int(r["flag"][n]), float(r["uend"][n])
                 if corr215:
                     s, m, re, ch = c215.fix(self.U, s.astype(float), m.astype(float), self.A0[i], self.FA[j], al, ue if fl == 2 else np.inf); self.nfix += ch; ue = re if fl == 2 else ue
+                    s, m, ch = c215.fix3(self.U, np.asarray(s, float), np.asarray(m, float), self.A0[i], self.FA[j], al, ue if fl == 2 else np.inf); self.nfix += ch
                 self.add(i, j, al, s, m, fl, ue)
 
     def add(self, i, j, al, s, m, flag, uend):
@@ -181,10 +189,24 @@ class SpinEmulator:
                 p = self.p_pin(i, j, m, a0 - q) if uf > 0.02 else None
                 if p is not None: num += ua * uf * p; den += ua * uf
         if den == 0 or num >= 0.5 * den: return None
-        up = restart(U, hi[0], hi[1], a0, alpha, P); PT = _plat(U, up[0])
+        return self.free(alpha, a0, lo, hi, P, Q)
+
+    def free(self, alpha, a0, lo, hi, P, Q):
+        """First drop of the upper run, then the lower run from the threshold."""
+        U = self.U; up = restart(U, hi[0], hi[1], a0, alpha, P); PT = _plat(U, up[0])
         if len(PT) < 2 or PT[0][0] > 2: return None
         qq = PT[1][2]; n = min(PT[1][0] + 40, PT[1][1]); sF = np.maximum(up[0], qq); sF[n:] = qq; mF = np.array(up[1]); mF[n:] = mF[n]
         ts, tm = restart(U, lo[0], lo[1], qq, alpha, Q); s, mm = _compose(sF, mF, ts, tm, qq); return s, mm, max(lo[2], hi[2]), min(lo[3], hi[3])
+
+    def strip_fix(self, alpha, fa, a0, cands):
+        """Initial spin just above a threshold: the next drop of the closest candidate history is moved to the time of the strip runs."""
+        mo = stp.mode_of(alpha, a0); T = self.stab.time(mo[0], fa, alpha, mo[1]) if mo else None
+        if T is None: return cands[0]
+        U = self.U; m, x = mo; T0 = [stp.t_half(U, c[0], alpha, m, min(c[3], U[-1] + 1)) for c in cands]; w = float(np.clip((stp.XHI - x) / (stp.XHI - stp.XFADE), 0, 1))
+        if T >= stp.TNONE - 0.3 and any(np.isinf(t) for t in T0): return cands[int(np.argmax(np.isinf(T0)))]
+        k = [n for n in range(len(cands)) if np.isfinite(T0[n])]
+        if not k: return cands[0]
+        n = min(k, key=lambda q: abs(T0[q] - T)); c = cands[n]; s, mm = stp.move_drop(U, c[0], c[1], T0[n], T0[n] + w * (T - T0[n])); return s, mm, c[2], c[3]
 
     def near_threshold(self, alpha, a0, xmax=0.03):
         """(m, a0 - a_c) if the initial spin lies within xmax above the threshold of a mode m >= 2, else None."""
@@ -205,11 +227,13 @@ class SpinEmulator:
         br = 1 / 2: early / late branch where the time of a later drop has two branches."""
         A0 = self.A0; a0c = float(np.clip(a0, A0[0], A0[-1])); i1 = int(np.clip(np.searchsorted(A0, a0c), 1, len(A0) - 1)); i0 = i1 - 1
         w = (a0c - A0[i0]) / (A0[i1] - A0[i0])
-        if w <= 1e-9: return self.at_fa(i0, alpha, f_a, br)
-        if w >= 1 - 1e-9: return self.at_fa(i1, alpha, f_a, br)
+        if w <= 1e-9 or w >= 1 - 1e-9:
+            r = self.at_fa(i0 if w <= 1e-9 else i1, alpha, f_a, br); return r if self.stab is None else self.strip_fix(alpha, f_a, a0c, [r])
         a, b = self.at_fa(i0, alpha, f_a, br), self.at_fa(i1, alpha, f_a, br); r = self.unpin(i0, i1, alpha, f_a, a0c, a, b) if self.pin else None
-        if r is not None: return r
-        s, m = (a0_blend(self.U, a[:2], A0[i0], b[:2], A0[i1], a0c, alpha) if self.a0mode > 0 else morph_seg(self.U, a[0], b[0], w, a[1], b[1])); return s, m, max(a[2], b[2]), min(a[3], b[3])
+        if r is None: s, m = (a0_blend(self.U, a[:2], A0[i0], b[:2], A0[i1], a0c, alpha) if self.a0mode > 0 else morph_seg(self.U, a[0], b[0], w, a[1], b[1])); r = (s, m, max(a[2], b[2]), min(a[3], b[3]))
+        if self.stab is None or f_a < self.stab.FA[0] * 0.999 or stp.mode_of(alpha, a0c) is None: return r
+        P, Q = _plat(self.U, b[0]), _plat(self.U, a[0]); alt = self.free(alpha, a0c, a, b, P, Q) if len(P) >= 2 and P[0][0] <= 2 and len(Q) >= 2 and Q[0][0] <= 2 else None
+        return self.strip_fix(alpha, f_a, a0c, [r] + ([alt] if alt is not None else []) + [(a0_blend(self.U, a[:2], A0[i0], b[:2], A0[i1], a0c, alpha) + (max(a[2], b[2]), min(a[3], b[3])))])
 
     def branches(self, alpha, f_a, a0, branch="auto"):
         """Weight of the late branch, kind (0 none, 1 single switch, 2 erratic), early history, late history, chosen history.
