@@ -140,7 +140,7 @@ function gw_kerr_mode_checked(s::NTuple{3,Int}, α, a; seed=nothing, tol=0.35, m
         md === nothing && continue
         last = md; lastres = abs(res)
         abs(res) < mode_tol || continue
-        # (3) radial overtones (ODE-continued modes): the radial function has n - l - 1 nodes
+        # (3) the radial function has n - l - 1 nodes
         if md.ode !== nothing && s[2] >= 1 && abs(imag(md.ω)) < 0.05 * gap && km_radial_nodes(md) != s[1] - s[2] - 1
             nodes = true
             continue

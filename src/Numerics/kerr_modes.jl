@@ -2,7 +2,7 @@
     kerr_modes.jl
 
 Massive-scalar quasi-bound modes on Kerr (G = c = M = 1, μ = α), ψ = f(r) S(θ) e^{-iωv + imφ̃} in ingoing coordinates:
-Leaver series (Dolan 2007), mixed-precision eigenvalue, ODE continuation of overtones, unit KG norm on v = const.
+Leaver series (Dolan 2007), mixed-precision eigenvalue, ODE continuation of the radial function, unit KG norm on v = const.
 """
 
 using LinearAlgebra
@@ -260,7 +260,7 @@ struct KerrMode
     L::LeaverCoeffs{ComplexF64}
     b::Vector{ComplexF64}
     norm::Float64            # f is multiplied by this (unit Klein-Gordon norm after kerr_mode_normalize!)
-    ode::Any     # nothing or (sol, r0, r_end): ODE continuation for r > r0, sol(r) = [h, h']
+    ode::Any     # nothing or (sol::KmOdeSol, r0, r_end): ODE continuation for r > r0, sol(r) = [h, h']
 end
 KerrMode(n, l, m, alph, a, ω, Λ, sph, L, b, norm) = KerrMode(n, l, m, alph, a, ω, Λ, sph, L, b, norm, nothing)
 
@@ -288,38 +288,51 @@ function km_ode_rhs!(du, u, md::KerrMode, r)
     return nothing
 end
 
-"""Radius where the series is handed over to the ODE (u = 0.2) and where the integration stops (outer turning
-point of the hydrogenic orbit plus 6/|q|), for a mode with alph, a, n, q."""
+"""(r0, r_match, r_end) for a mode with alph, a, n, q: handover from the series (u = 0.2), matching radius of the
+outward and inward ODE pieces (2n²/α², the outer turning point for l = 0) and the outer end, 30/|q| further out."""
 function km_ode_range(alph, a, n, q)
     rp, rm = 1 + sqrt(1 - a^2), 1 - sqrt(1 - a^2)
     u0 = 0.2
     r0 = (rp - u0 * rm) / (1 - u0)
-    r_end = 2n^2 / alph^2 + 6 / abs(real(q))
-    return r0, max(r_end, 2r0)
+    r_match = max(2n^2 / alph^2, 2r0)
+    return r0, r_match, r_match + 30 / abs(real(q))
 end
 
-"""ODE continuation of the series: solve the h-ODE from r0, where (f0, f1) = (f, f') of the series (default: the
-Float64 series of md; kerr_mode passes the values summed in BigFloat), to r_end; stored as (sol, r0, r_end)."""
+"""ODE continuation: outward piece on [r0, r_match], inward piece on [r_match, r_end] scaled to it at r_match;
+t = steps of both."""
+struct KmOdeSol
+    out::Any; inn::Any; r_match::Float64; scale::ComplexF64; t::Vector{Float64}
+end
+(s::KmOdeSol)(r) = r <= s.r_match ? s.out(r) : s.scale .* s.inn(r)
+
+"""ODE continuation of the series: the h-ODE outward from r0, where (f0, f1) = (f, f') of the series (default: the
+Float64 series of md; kerr_mode passes the values summed in BigFloat), to r_match, and inward from the asymptotic
+form at r_end (the decaying solution is unstable outward beyond the turning point); stored as (sol, r0, r_end)."""
 function km_ode_continue(md::KerrMode; rtol=1e-13, f0=nothing, f1=nothing)
-    r0, r_end = km_ode_range(md.alph, md.a, md.n, md.L.q)
+    r0, r_match, r_end = km_ode_range(md.alph, md.a, md.n, md.L.q)
     if f0 === nothing
         f0, f1, _ = kerr_radial_f(KerrMode(md.n, md.l, md.m, md.alph, md.a, md.ω, md.Λ, md.sph, md.L, md.b, md.norm, nothing), r0)
     end
     E = exp(-im * md.ω * r0)
     u0 = ComplexF64[f0 * E, (f1 - im * md.ω * f0) * E]
-    prob = ODEProblem(km_ode_rhs!, u0, (r0, r_end), md)
-    sol = solve(prob, Vern9(); reltol=rtol, abstol=rtol * abs(u0[1]) * 1e-3, maxiters=10^8)
-    return (sol, r0, r_end)
+    out = solve(ODEProblem(km_ode_rhs!, u0, (r0, r_match), md), Vern9(); reltol=rtol, abstol=rtol * abs(u0[1]) * 1e-3, maxiters=10^8)
+    a = md.a; rp, rm = 1 + sqrt(1 - a^2), 1 - sqrt(1 - a^2); L = md.L
+    p = im * L.σ + L.χ - 1 - im * (2rm * md.ω - md.m * a) / (rp - rm)
+    v0 = ComplexF64[1.0, p / (r_end - rm) + L.q]                 # h ~ (r - r_-)^p e^{qr}
+    inn = solve(ODEProblem(km_ode_rhs!, v0, (r_end, r_match), md), Vern9(); reltol=rtol, abstol=1e-300, maxiters=10^8)
+    scale = out(r_match)[1] / inn(r_match)[1]
+    return (KmOdeSol(out, inn, r_match, scale, vcat(out.t, reverse(inn.t)[2:end])), r0, r_end)
 end
 
 """
     kerr_mode(n, l, m, alph, a; ω0, K, tol=1e-12, maxit=60, radial=:auto, bits=256, J=300) -> (KerrMode, err)
-Mode (n, l, m) at μM = alph, spin a, unit KG norm; err in level spacings; radial :auto uses the ODE if n - l - 1 ≥ 2.
+Mode (n, l, m) at μM = alph, spin a, unit KG norm; err in level spacings; radial :series sums the whole Leaver series
+(loses the function at high spin).
 """
 function kerr_mode(n::Int, l::Int, m::Int, alph, a; ω0=nothing, K=nothing, tol=1e-12, maxit=60, normalize=true,
                    radial::Symbol=:auto, bits::Int=256, J::Int=300)
     radial in (:auto, :ode, :series) || error("kerr_mode: radial must be :auto, :ode or :series")
-    use_ode = radial == :ode || (radial == :auto && n - l - 1 >= 2)
+    use_ode = radial != :series
     eig = km_eigenfrequency(n, l, m, alph, a; ω0=ω0, tol=tol, maxit=maxit, bits=bits, J=J, K=use_ode ? nothing : K)
     eig.converged || @warn "kerr_mode: secant iteration did not converge for ($n,$l,$m) α=$alph a=$a"
     ω = eig.ω
@@ -492,6 +505,7 @@ Sign changes of Re(R conj(R_peak)) of the BL radial function on the ODE steps: n
 function km_radial_nodes(md::KerrMode; per_step::Int=8)
     md.ode === nothing && return -1
     sol, r0, r_end = md.ode
+    sol = sol.out                              # the nodes lie inside r_match
     n, l = md.n, md.l
     rin = n^2 / md.alph^2 * (1 - sqrt(max(0.0, 1 - l * (l + 1) / n^2)))
     rlo = max(r0, rin / 2)
@@ -518,7 +532,7 @@ end
 
 """Radial quadrature nodes and weights of the norm integral. Pure series: km_log_panels with nr nodes out to
 r_+ + 80 n²/α². ODE continuation: panels in ln(r - r_+) up to the handover radius r0, then two 8-point panels per
-step of the ODE solution up to r_end, then the asymptotic tail over 25 decay lengths."""
+step of the ODE solution up to r_end."""
 function km_norm_nodes(md::KerrMode, nr::Int)
     rp = 1 + sqrt(1 - md.a^2)
     md.ode === nothing && return km_log_panels(rp, rp + 80 * md.n^2 / md.alph^2, nr)
@@ -538,10 +552,6 @@ function km_norm_nodes(md::KerrMode, nr::Int)
     for k in 1:(length(ts) - 1)
         mid = (ts[k] + ts[k + 1]) / 2
         panel(ts[k], mid); panel(mid, ts[k + 1])
-    end
-    tail = 25 / abs(real(md.L.q))
-    for k in 1:12
-        panel(r_end + (k - 1) * tail / 12, r_end + k * tail / 12)
     end
     return rn, rw
 end

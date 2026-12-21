@@ -1,5 +1,5 @@
 # Quasi-bound Kerr modes (src/Numerics/kerr_modes.jl): eigenfrequencies, Klein-Gordon residuals, norm,
-# ODE continuation of the series for radial overtones.
+# ODE continuation of the series.
 #   julia test/test_kerr_modes.jl
 using Test, ForwardDiff, Suppressor
 include(joinpath(@__DIR__, "..", "src", "Core", "constants.jl"))
@@ -9,6 +9,15 @@ include(joinpath(@__DIR__, "..", "src", "Numerics", "teukolsky.jl"))
 include(joinpath(@__DIR__, "..", "src", "Numerics", "kerr_modes.jl"))
 
 evalR(R, r) = sum(c * r^p for (p, c) in zip(R.pows, R.coefs)) * exp(-R.beta * r)
+
+# L2 distance (weight r²) of the BL radial function of md from h(r) after the best complex rescaling, r > 3
+function shape_dist(md, h)
+    rn, rw = km_norm_nodes(md, 400)
+    k = rn .> 3; rn = rn[k]; W = rw[k] .* rn .^ 2
+    g = [kerr_radial_BL(md, r)[1] for r in rn]; hv = h.(rn)
+    c = sum(W .* conj.(hv) .* g) / sum(W .* abs2.(hv))
+    return sqrt(sum(W .* abs2.(g .- c .* hv)) / sum(W .* abs2.(g)))
+end
 
 @testset "Kerr modes" begin
     @testset "ODE continuation for radial overtones" begin
@@ -35,12 +44,12 @@ evalR(R, r) = sum(c * r^p for (p, c) in zip(R.pows, R.coefs)) * exp(-R.beta * r)
                 @test kerr_radial_f3(ms, r) ≈ kerr_radial_f3(mo, r) rtol = 1e-5
             end
         end
-        # radial overtones use the ODE by default; the inner profile then scales like the hydrogenic one relative
+        # the ODE is the default; the inner profile of an overtone then scales like the hydrogenic one relative
         # to the ground level (for n >> l the inner function is n-independent up to the n^-3/2 normalisation), while
         # the Float64 series is wrong there by many orders of magnitude
         α, a = 0.6, 0.9
         md7, _ = kerr_mode(7, 6, 6, α, a); md20, _ = kerr_mode(20, 6, 6, α, a); md20s, _ = kerr_mode(20, 6, 6, α, a; radial=:series)
-        @test md7.ode === nothing && md20.ode !== nothing
+        @test md7.ode !== nothing && md20.ode !== nothing
         R7 = gw_hydrogen_radial(7, 6; T=BigFloat); R20 = gw_hydrogen_radial(20, 6; T=BigFloat)
         for r in (10.0, 30.0)
             hyd = Float64(evalR(R20, big(r) * α^2)^2 / evalR(R7, big(r) * α^2)^2)          # Bohr radius 1/α²
@@ -53,6 +62,26 @@ evalR(R, r) = sum(c * r^p for (p, c) in zip(R.pows, R.coefs)) * exp(-R.beta * r)
         @test abs(kerr_radial_f(md20, r_end)[1]) < 1e-2 * fpk
         @test kerr_radial_f(md20, r_end * (1 + 1e-12))[1] ≈ kerr_radial_f(md20, r_end * (1 - 1e-12))[1] rtol = 1e-7   # f ~ e^{iωr}: 1e-12 r_end ~ 1e-9
         @test kerr_radial_f(md20, 3r_end)[1] != 0 && abs(kerr_radial_f(md20, 3r_end)[1]) < abs(kerr_radial_f(md20, r_end)[1])
+    end
+
+    @testset "outer tail and high spin" begin
+        # the outward and inward pieces join smoothly, and the mode differs from hydrogen by a constant × α²
+        for (n, l, m) in ((4, 1, 1), (24, 8, 8))
+            R = gw_hydrogen_radial(n, l; T=BigFloat)
+            d = map((0.02, 0.046)) do α
+                md, _ = kerr_mode(n, l, m, α, 0.01)
+                sol = md.ode[1]; uo = sol.out(sol.r_match); ui = sol.inn(sol.r_match)
+                @test abs(uo[2] / uo[1] - ui[2] / ui[1]) < 1e-9 * abs(real(md.L.q))
+                @test km_radial_nodes(md) == n - l - 1
+                shape_dist(md, r -> Float64(evalR(R, big(r) * α^2)))
+            end
+            @test d[2] / d[1] ≈ (0.046 / 0.02)^2 rtol = 0.01
+        end
+        # at small α the radial function hardly depends on the spin (the full series loses it at a = 0.998)
+        for (n, l, m) in ((10, 8, 8), (13, 12, 12), (22, 20, 20))
+            m0, _ = kerr_mode(n, l, m, 0.03, 0.01); m1, _ = kerr_mode(n, l, m, 0.03, 0.998)
+            @test shape_dist(m1, r -> kerr_radial_BL(m0, r)[1]) < 1e-4
+        end
     end
 
     @testset "eigenfrequency of high levels at high spin" begin
