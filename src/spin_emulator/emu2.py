@@ -51,10 +51,6 @@ class SpinEmulator:
                 if self.FA[q[1]] > c215.FMAX or not 0.1 < self.AL[q[2]] < 0.32: continue
                 s, m, re, ch = c215.fix(self.U, self.S[q].astype(float), self.M[q].astype(float), self.A0[q[0]], self.FA[q[1]], self.AL[q[2]], float(self.uend[q]) if self.flag[q] == 2 else np.inf)
                 if ch: self.S[q], self.M[q] = s, m; self.nfix += 1; self.uend[q] = re if self.flag[q] == 2 else self.uend[q]
-            for q in zip(*np.nonzero(self.flag >= 0)):         # early m = 3 drops moved onto the 215-level time
-                if self.FA[q[1]] < c215.F3MIN or not c215.A3LO <= self.AL[q[2]] <= c215.A3HI: continue
-                s, m, ch = c215.fix3(self.U, self.S[q].astype(float), self.M[q].astype(float), self.A0[q[0]], self.FA[q[1]], self.AL[q[2]], float(self.uend[q]) if self.flag[q] == 2 else np.inf)
-                if ch: self.S[q], self.M[q] = s, m; self.nfix += 1
         self.col = {}; self.rS, self.rM, self.rmeta = [], [], []; self.lab = {}; self.zon = {}; self.pix = {}
         for i in range(len(self.A0)):
             for j in range(len(self.FA)):
@@ -69,7 +65,6 @@ class SpinEmulator:
                 j, al, s, m, fl, ue = int(r["jf"][n]), float(r["al"][n]), r["S"][n], r["M"][n], int(r["flag"][n]), float(r["uend"][n])
                 if corr215:
                     s, m, re, ch = c215.fix(self.U, s.astype(float), m.astype(float), self.A0[i], self.FA[j], al, ue if fl == 2 else np.inf); self.nfix += ch; ue = re if fl == 2 else ue
-                    s, m, ch = c215.fix3(self.U, np.asarray(s, float), np.asarray(m, float), self.A0[i], self.FA[j], al, ue if fl == 2 else np.inf); self.nfix += ch
                 self.add(i, j, al, s, m, fl, ue)
 
     def add(self, i, j, al, s, m, flag, uend):

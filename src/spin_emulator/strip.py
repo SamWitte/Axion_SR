@@ -149,13 +149,13 @@ def build(sub="grid/out_strip2", man="grid/tasks/strip2*_manifest.txt", out=None
     print("strip runs %(runs)d: next drop timed %(drop)d, none within the run %(none)d, unknown (run stopped early) %(unknown)d" % n + "; 215-level rows %d in %d columns" % (len(r5), len(c5)))
 
 
-L215 = (0.293198, 0.296130, 0.299091, 0.302082, 0.305180, 0.308154, 0.311236, 0.314348, 0.344147, 0.358212)   # m = 2 lines taken from 215-level runs (bench_lowfa set st215)
+L215 = (0.293198, 0.296130, 0.299091, 0.302082, 0.305180, 0.308154, 0.311236, 0.314348, 0.344147, 0.358212)   # m = 2 lines taken from 215-level runs (bench_lowfa set st215n)
 
 
 def rows215(U, FA, lines=None, nmin=6):
     B = D + "/../sg_ext/bench_lowfa/runs/"; col = {}
     for al in (L215 if lines is None else lines):
-        for d in glob.glob(B + "M10_s*_a%.6f_st215" % al):
+        for d in glob.glob(B + "M10_s*_a%.6f_st215n" % al):
             g = glob.glob(d + "/Time_*.dat"); p = os.path.basename(d).split("_"); a0, fa = float(p[1][1:]), float(p[2][2:]); j = int(np.argmin(abs(np.log(FA / fa))))
             if not g or abs(np.log(FA[j] / fa)) > 1e-3: continue
             t = np.loadtxt(g[0]); s = np.loadtxt(glob.glob(d + "/Spin_*.dat")[0]); k = t > 0; u = np.log(t[k]); T = t_half(U, np.interp(U, u, s[k], left=s[0]), al, 2, u[-1] + 1e-9)
